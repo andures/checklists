@@ -1,10 +1,12 @@
 """Views for the Checklists module (issues #21 and #22)."""
+import json
+
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.models import User
 from django.core.exceptions import PermissionDenied
 from django.db.models import Count
-from django.http import HttpResponse
+from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
@@ -229,14 +231,6 @@ def checklist_header_delete(request, header_id):
 
 @login_required
 @require_POST
-def checklist_header_move(request, header_id, direction):
-    header = _header(request, header_id)
-    svc.move(header, direction)
-    return _back(header.checklist)
-
-
-@login_required
-@require_POST
 def checklist_section_add(request, checklist_id):
     checklist = _editable(request, checklist_id)
     form = SectionForm(request.POST)
@@ -277,14 +271,6 @@ def checklist_section_delete(request, section_id):
     checklist = section.checklist
     section.delete()
     return _back(checklist)
-
-
-@login_required
-@require_POST
-def checklist_section_move(request, section_id, direction):
-    section = _section(request, section_id)
-    svc.move(section, direction)
-    return _back(section.checklist)
 
 
 @login_required
@@ -331,12 +317,33 @@ def checklist_item_delete(request, item_id):
     return _back(checklist)
 
 
+def _reorder(request, queryset):
+    """Apply the order sent as JSON ``{"ids": [...]}`` to the rows of ``queryset``."""
+    try:
+        ids = json.loads(request.body)['ids']
+    except (ValueError, KeyError, TypeError):
+        ids = None
+    if not (isinstance(ids, list) and all(type(i) is int for i in ids) and svc.reorder(queryset, ids)):
+        return JsonResponse({'ok': False}, status=400)
+    return JsonResponse({'ok': True})
+
+
 @login_required
 @require_POST
-def checklist_item_move(request, item_id, direction):
-    item = _item(request, item_id)
-    svc.move(item, direction)
-    return _back(item.section.checklist)
+def checklist_header_reorder(request, checklist_id):
+    return _reorder(request, _editable(request, checklist_id).header_fields.all())
+
+
+@login_required
+@require_POST
+def checklist_section_reorder(request, checklist_id):
+    return _reorder(request, _editable(request, checklist_id).sections.all())
+
+
+@login_required
+@require_POST
+def checklist_item_reorder(request, section_id):
+    return _reorder(request, _section(request, section_id).items.all())
 
 
 # ── Sharing ───────────────────────────────────────────────────────────────────

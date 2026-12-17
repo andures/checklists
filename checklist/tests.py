@@ -391,15 +391,6 @@ class ChecklistServiceTests(TestCase):
         self.assertIsNotNone(run.completed_at)
         self.assertEqual(run.summary()['pass'], 2)
 
-    def test_move_swaps_positions(self):
-        checklist = make_checklist(self.owner)
-        first, second = checklist.sections.first().items.all()
-        svc.move(second, 'up')
-        self.assertEqual(list(checklist.sections.first().items.values_list('description', flat=True)),
-                         ['Item two', 'Item one'])
-        svc.move(second, 'up')  # already first: no-op
-        self.assertEqual(checklist.sections.first().items.first().description, 'Item two')
-
 
 class ChecklistPermissionTests(TestCase):
     def setUp(self):
@@ -562,3 +553,64 @@ class SeedChecklistTemplatesTests(TestCase):
         self.assertEqual(templates.count(), 1)
         self.assertEqual(ChecklistItem.objects.filter(section__checklist=templates.get()).count(), 8)
         self.assertEqual(templates.get().owner, owner)
+
+
+class ChecklistReorderTests(TestCase):
+    """Issue #30: drag and drop reordering of header fields, sections and questions."""
+
+    def setUp(self):
+        self.owner = make_user('sorter')
+        self.checklist = make_checklist(
+            self.owner, sections=(('A', ('a1', 'a2', 'a3')), ('B', ('b1',))))
+        self.section = self.checklist.sections.first()
+        self.client.force_login(self.owner)
+        self.targets = {
+            'header': (reverse('checklist_header_reorder', args=[self.checklist.id]),
+                       self.checklist.header_fields),
+            'section': (reverse('checklist_section_reorder', args=[self.checklist.id]),
+                        self.checklist.sections),
+            'item': (reverse('checklist_item_reorder', args=[self.section.id]), self.section.items),
+        }
+
+    def _ids(self, related):
+        return list(related.values_list('id', flat=True))
+
+    def _post(self, url, ids):
+        return self.client.post(url, {'ids': ids}, content_type='application/json')
+
+    def test_reorders_every_level(self):
+        for name, (url, related) in self.targets.items():
+            with self.subTest(name):
+                new_order = self._ids(related)[::-1]
+                self.assertGreater(len(new_order), 1)
+                self.assertEqual(self._post(url, new_order).status_code, 200)
+                self.assertEqual(self._ids(related), new_order)
+
+    def test_rejects_incomplete_foreign_or_duplicated_ids(self):
+        url, related = self.targets['item']
+        before = self._ids(related)
+        foreign = self.checklist.sections.last().items.first().id
+        for ids in (before[:-1], before[:-1] + [foreign], before + [before[0]],
+                    [str(i) for i in before], 'nope'):
+            with self.subTest(ids=ids):
+                self.assertEqual(self._post(url, ids).status_code, 400)
+                self.assertEqual(self._ids(related), before)
+        self.assertEqual(
+            self.client.post(url, 'not json', content_type='application/json').status_code, 400)
+
+    def test_other_user_is_forbidden(self):
+        self.client.force_login(make_user('outsider'))
+        for name, (url, related) in self.targets.items():
+            with self.subTest(name):
+                before = self._ids(related)
+                self.assertEqual(self._post(url, before[::-1]).status_code, 403)
+                self.assertEqual(self._ids(related), before)
+
+    def test_get_is_not_allowed(self):
+        self.assertEqual(self.client.get(self.targets['item'][0]).status_code, 405)
+
+    def test_editor_has_handles_instead_of_arrows(self):
+        response = self.client.get(reverse('checklist_edit', args=[self.checklist.id]))
+        self.assertContains(response, 'cl-handle-item')
+        self.assertContains(response, self.targets['section'][0])
+        self.assertNotContains(response, 'bi-arrow-up')

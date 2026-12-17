@@ -18,3 +18,6 @@
 [data-bs-theme="dark"] .cl-header-row th, [data-bs-theme="dark"] .cl-header-row td { color: #212529; }
 [data-bs-theme="dark"] .cl-result-pass td, [data-bs-theme="dark"] .cl-result-fail td,
 [data-bs-theme="dark"] .cl-result-na td { color: #212529; }
+.cl-handle { cursor: grab; touch-action: none; }
+.cl-handle:active { cursor: grabbing; }
+.sortable-ghost { opacity: .4; }

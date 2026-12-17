@@ -115,32 +115,16 @@ def reopen_run(run):
     run.save(update_fields=['status', 'completed_at', 'updated_at'])
 
 
-def _siblings(obj):
-    if isinstance(obj, ChecklistItem):
-        return ChecklistItem.objects.filter(section=obj.section_id)
-    if isinstance(obj, ChecklistSection):
-        return ChecklistSection.objects.filter(checklist=obj.checklist_id)
-    if isinstance(obj, ChecklistHeaderField):
-        return ChecklistHeaderField.objects.filter(checklist=obj.checklist_id)
-    raise TypeError(type(obj))
-
-
 @transaction.atomic
-def move(obj, direction):
-    """Swap with the previous ('up') or next ('down') sibling, then renormalize."""
-    if direction not in ('up', 'down'):
-        return
-    ordered = list(_siblings(obj).order_by('position', 'id'))
-    index = next((i for i, o in enumerate(ordered) if o.pk == obj.pk), None)
-    if index is None:
-        return
-    target = index - 1 if direction == 'up' else index + 1
-    if 0 <= target < len(ordered):
-        ordered[index], ordered[target] = ordered[target], ordered[index]
-    for pos, o in enumerate(ordered):
-        if o.position != pos:
-            o.position = pos
-            o.save(update_fields=['position'])
+def reorder(queryset, ids):
+    """Set positions following ``ids``, which must list every row of ``queryset`` exactly once."""
+    rows = {row.pk: row for row in queryset.select_for_update()}
+    if len(ids) != len(rows) or set(ids) != set(rows):
+        return False
+    for position, pk in enumerate(ids):
+        rows[pk].position = position
+    queryset.model.objects.bulk_update(rows.values(), ['position'])
+    return True
 
 
 def next_position(queryset):
